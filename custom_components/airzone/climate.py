@@ -39,9 +39,6 @@ from aioairzone.const import (
 from aioairzone.exceptions import AirzoneError
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -58,6 +55,22 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import API_TEMPERATURE_STEP, TEMP_UNIT_LIB_TO_HASS
+
+# The climate ATTR_* service argument constants are deprecated (removal in
+# Home Assistant 2028.2) in favor of the ClimateServiceArgument enum, which
+# older releases don't have. Both hold the same string values.
+try:
+    from homeassistant.components.climate import ClimateServiceArgument
+except ImportError:  # Home Assistant releases without ClimateServiceArgument
+    from homeassistant.components.climate import (
+        ATTR_HVAC_MODE,
+        ATTR_TARGET_TEMP_HIGH,
+        ATTR_TARGET_TEMP_LOW,
+    )
+else:
+    ATTR_HVAC_MODE = ClimateServiceArgument.HVAC_MODE
+    ATTR_TARGET_TEMP_HIGH = ClimateServiceArgument.TARGET_TEMP_HIGH
+    ATTR_TARGET_TEMP_LOW = ClimateServiceArgument.TARGET_TEMP_LOW
 from .coordinator import AirzoneConfigEntry, AirzoneUpdateCoordinator
 from .entity import AirzoneSystemEntity, AirzoneZoneEntity, zone_needs_write
 
