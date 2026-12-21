@@ -39,9 +39,6 @@ from aioairzone.const import (
 from aioairzone.exceptions import AirzoneError
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -60,6 +57,68 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import API_TEMPERATURE_STEP, TEMP_UNIT_LIB_TO_HASS
 from .coordinator import AirzoneConfigEntry, AirzoneUpdateCoordinator
 from .entity import AirzoneSystemEntity, AirzoneZoneEntity, zone_needs_write
+
+# The climate ATTR_* service argument constants are deprecated (removal in
+# Home Assistant 2028.2) in favor of the ClimateServiceArgument enum, which
+# older releases don't have. Both hold the same string values.
+try:
+    from homeassistant.components.climate import ClimateServiceArgument
+except ImportError:  # Home Assistant releases without ClimateServiceArgument
+    from homeassistant.components.climate import (
+        ATTR_HVAC_MODE,
+        ATTR_TARGET_TEMP_HIGH,
+        ATTR_TARGET_TEMP_LOW,
+    )
+else:
+    ATTR_HVAC_MODE = ClimateServiceArgument.HVAC_MODE
+    ATTR_TARGET_TEMP_HIGH = ClimateServiceArgument.TARGET_TEMP_HIGH
+    ATTR_TARGET_TEMP_LOW = ClimateServiceArgument.TARGET_TEMP_LOW
+
+
+if hasattr(ClimateEntity, "native_temperature_unit"):
+    _ClimateBase = ClimateEntity
+else:
+
+    class _ClimateBase(ClimateEntity):  # type: ignore[no-redef]
+        """Serve the native temperature API on releases that lack it.
+
+        Home Assistant replaces the climate temperature members with
+        `native_*` ones (the old names stop working in 2027.11). Releases
+        before that only read the old properties, so map them onto the native
+        attributes set by the entities below.
+        """
+
+        _attr_native_current_temperature: float | None = None
+        _attr_native_target_temperature: float | None = None
+        _attr_native_target_temperature_high: float | None = None
+        _attr_native_target_temperature_low: float | None = None
+        _attr_native_temperature_unit: str
+
+        @property
+        def temperature_unit(self) -> str:
+            """Return the unit of measurement."""
+            return self._attr_native_temperature_unit
+
+        @property
+        def current_temperature(self) -> float | None:
+            """Return the current temperature."""
+            return self._attr_native_current_temperature
+
+        @property
+        def target_temperature(self) -> float | None:
+            """Return the temperature we try to reach."""
+            return self._attr_native_target_temperature
+
+        @property
+        def target_temperature_high(self) -> float | None:
+            """Return the upper bound temperature we try to reach."""
+            return self._attr_native_target_temperature_high
+
+        @property
+        def target_temperature_low(self) -> float | None:
+            """Return the lower bound temperature we try to reach."""
+            return self._attr_native_target_temperature_low
+
 
 BASE_FAN_SPEEDS: Final[dict[int, str]] = {
     0: FAN_AUTO,
@@ -209,7 +268,7 @@ async def async_setup_entry(
     _async_entity_listener()
 
 
-class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
+class AirzoneClimate(AirzoneZoneEntity, _ClimateBase):
     """Define an Airzone sensor."""
 
     _attr_name = None
@@ -233,7 +292,7 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
             | ClimateEntityFeature.TURN_ON
         )
         self._attr_target_temperature_step = API_TEMPERATURE_STEP
-        self._attr_temperature_unit = TEMP_UNIT_LIB_TO_HASS[
+        self._attr_native_temperature_unit = TEMP_UNIT_LIB_TO_HASS[
             self.get_airzone_value(AZD_TEMP_UNIT)
         ]
         self._is_master = bool(self.get_airzone_value(AZD_MASTER))
@@ -350,7 +409,7 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
         """Update climate attributes."""
         if not self._is_master:
             self._update_slave_hvac_modes()
-        self._attr_current_temperature = self.get_airzone_value(AZD_TEMP)
+        self._attr_native_current_temperature = self.get_airzone_value(AZD_TEMP)
         self._attr_current_humidity = self.get_airzone_value(AZD_HUMIDITY)
         self._attr_hvac_action = HVAC_ACTION_LIB_TO_HASS[
             self.get_airzone_value(AZD_ACTION)
@@ -369,20 +428,20 @@ class AirzoneClimate(AirzoneZoneEntity, ClimateEntity):
             self.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             and self._attr_hvac_mode == HVACMode.HEAT_COOL
         ):
-            self._attr_target_temperature_high = self.get_airzone_value(
+            self._attr_native_target_temperature_high = self.get_airzone_value(
                 AZD_COOL_TEMP_SET
             )
-            self._attr_target_temperature_low = self.get_airzone_value(
+            self._attr_native_target_temperature_low = self.get_airzone_value(
                 AZD_HEAT_TEMP_SET
             )
-            self._attr_target_temperature = None
+            self._attr_native_target_temperature = None
         else:
-            self._attr_target_temperature_high = None
-            self._attr_target_temperature_low = None
-            self._attr_target_temperature = self.get_airzone_value(AZD_TEMP_SET)
+            self._attr_native_target_temperature_high = None
+            self._attr_native_target_temperature_low = None
+            self._attr_native_target_temperature = self.get_airzone_value(AZD_TEMP_SET)
 
 
-class AirzoneSystemClimate(AirzoneSystemEntity, ClimateEntity):
+class AirzoneSystemClimate(AirzoneSystemEntity, _ClimateBase):
     """Define a global Airzone climate that controls all zones of a system."""
 
     _attr_translation_key = "all_zones"
@@ -409,7 +468,7 @@ class AirzoneSystemClimate(AirzoneSystemEntity, ClimateEntity):
             | ClimateEntityFeature.TURN_ON
         )
         self._attr_target_temperature_step = API_TEMPERATURE_STEP
-        self._attr_temperature_unit = TEMP_UNIT_LIB_TO_HASS[
+        self._attr_native_temperature_unit = TEMP_UNIT_LIB_TO_HASS[
             self._master_value(AZD_TEMP_UNIT)
         ]
 
@@ -582,7 +641,7 @@ class AirzoneSystemClimate(AirzoneSystemEntity, ClimateEntity):
         master = self.master_zone()
         features = self.supported_features
 
-        self._attr_current_temperature = self._zones_average(zones, AZD_TEMP)
+        self._attr_native_current_temperature = self._zones_average(zones, AZD_TEMP)
         humidity = self._zones_average(zones, AZD_HUMIDITY)
         self._attr_current_humidity = (
             int(round(humidity)) if humidity is not None else None
@@ -614,14 +673,16 @@ class AirzoneSystemClimate(AirzoneSystemEntity, ClimateEntity):
             features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
             and self._attr_hvac_mode == HVACMode.HEAT_COOL
         ):
-            self._attr_target_temperature_high = self._zones_average(
+            self._attr_native_target_temperature_high = self._zones_average(
                 zones, AZD_COOL_TEMP_SET
             )
-            self._attr_target_temperature_low = self._zones_average(
+            self._attr_native_target_temperature_low = self._zones_average(
                 zones, AZD_HEAT_TEMP_SET
             )
-            self._attr_target_temperature = None
+            self._attr_native_target_temperature = None
         else:
-            self._attr_target_temperature_high = None
-            self._attr_target_temperature_low = None
-            self._attr_target_temperature = self._zones_average(zones, AZD_TEMP_SET)
+            self._attr_native_target_temperature_high = None
+            self._attr_native_target_temperature_low = None
+            self._attr_native_target_temperature = self._zones_average(
+                zones, AZD_TEMP_SET
+            )
